@@ -2,8 +2,6 @@ name: NumerBay Relay
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 1 * * 2-6"
 
 jobs:
   relay:
@@ -23,7 +21,7 @@ jobs:
           pip install --upgrade pip
           pip install numerapi numerbay
 
-      - name: Wait until 12:51 UTC, download submission, upload to NumerBay
+      - name: Download submission and upload to NumerBay
         env:
           NUMERAI_PUBLIC_ID: ${{ secrets.NUMERAI_PUBLIC_ID }}
           NUMERAI_SECRET_KEY: ${{ secrets.NUMERAI_SECRET_KEY }}
@@ -40,10 +38,11 @@ jobs:
           import os
           import time
           import traceback
-          from datetime import datetime, timezone
 
           from numerapi import CryptoAPI
+          from numerbay import NumerBay
           from requests.exceptions import RequestException
+
 
           def download_submission_with_retry(api, model_id, attempts=4, base_delay=3):
               for attempt in range(1, attempts + 1):
@@ -59,16 +58,37 @@ jobs:
                       )
                       time.sleep(delay)
 
-          # Wait until 12:51 UTC
-          now = datetime.now(timezone.utc)
-          target = now.replace(hour=12, minute=51, second=0, microsecond=0)
 
-          if now < target:
-              wait_seconds = (target - now).total_seconds()
-              print(f"Sleeping for {wait_seconds:.0f} seconds...")
-              time.sleep(wait_seconds)
+          def upload_artifact_with_diagnostics(nb, file_path, product_full_name):
+              try:
+                  nb.upload_artifact(
+                      file_path=file_path,
+                      product_full_name=product_full_name,
+                  )
+              except Exception as exc:
+                  print(f"NumerBay upload failed: {type(exc).__name__}: {exc}")
 
-          print("Reached relay time.")
+                  response = getattr(exc, "response", None)
+                  if response is not None:
+                      print(f"HTTP status: {getattr(response, 'status_code', 'unknown')}")
+                      print(f"HTTP headers: {getattr(response, 'headers', {})}")
+                      body = getattr(response, "text", "")
+                      print("HTTP body:")
+                      print(body[:4000] if body else "<empty response body>")
+
+                      try:
+                          json_payload = response.json()
+                          print("JSON payload:")
+                          print(json_payload)
+                      except Exception as json_exc:
+                          print(
+                              f"Could not parse response as JSON: "
+                              f"{type(json_exc).__name__}: {json_exc}"
+                          )
+
+                  traceback.print_exc()
+                  raise
+
 
           api = CryptoAPI(
               public_id=os.environ["NUMERAI_PUBLIC_ID"],
@@ -78,77 +98,32 @@ jobs:
           # Preserve original filename assigned by NumerAPI
           file1 = download_submission_with_retry(
               api,
-              model_id=os.environ["MODEL1"]
+              model_id=os.environ["MODEL1"],
           )
           print(f"Downloaded file: {file1}")
 
           file2 = download_submission_with_retry(
               api,
-              model_id=os.environ["MODEL2"]
+              model_id=os.environ["MODEL2"],
           )
           print(f"Downloaded file: {file2}")
 
-          # NumerBay upload
-          from numerbay import NumerBay
-
           nb = NumerBay(
               username=os.environ["NUMERBAY_USERNAME"],
-              password=os.environ["NUMERBAY_PASSWORD"]
+              password=os.environ["NUMERBAY_PASSWORD"],
           )
 
           print("Uploading to NumerBay...")
-
-          try:
-              nb.upload_artifact(
-                  file_path=file1,
-                  product_full_name=os.environ["PRODUCT1"]
-              )
-          except Exception as exc:
-              print(f"NumerBay upload failed: {type(exc).__name__}: {exc}")
-
-              response = getattr(exc, "response", None)
-              if response is not None:
-                  print(f"HTTP status: {getattr(response, 'status_code', 'unknown')}")
-                  print(f"HTTP headers: {getattr(response, 'headers', {})}")
-                  body = getattr(response, "text", "")
-                  print("HTTP body:")
-                  print(body[:4000] if body else "<empty response body>")
-
-                  try:
-                      json_payload = response.json()
-                      print("JSON payload:")
-                      print(json_payload)
-                  except Exception as json_exc:
-                      print(f"Could not parse response as JSON: {type(json_exc).__name__}: {json_exc}")
-
-              traceback.print_exc()
-              raise
-
-          try:
-              nb.upload_artifact(
-                  file_path=file2,
-                  product_full_name=os.environ["PRODUCT2"]
-              )
-          except Exception as exc:
-              print(f"NumerBay upload failed: {type(exc).__name__}: {exc}")
-
-              response = getattr(exc, "response", None)
-              if response is not None:
-                  print(f"HTTP status: {getattr(response, 'status_code', 'unknown')}")
-                  print(f"HTTP headers: {getattr(response, 'headers', {})}")
-                  body = getattr(response, "text", "")
-                  print("HTTP body:")
-                  print(body[:4000] if body else "<empty response body>")
-
-                  try:
-                      json_payload = response.json()
-                      print("JSON payload:")
-                      print(json_payload)
-                  except Exception as json_exc:
-                      print(f"Could not parse response as JSON: {type(json_exc).__name__}: {json_exc}")
-
-              traceback.print_exc()
-              raise
+          upload_artifact_with_diagnostics(
+              nb=nb,
+              file_path=file1,
+              product_full_name=os.environ["PRODUCT1"],
+          )
+          upload_artifact_with_diagnostics(
+              nb=nb,
+              file_path=file2,
+              product_full_name=os.environ["PRODUCT2"],
+          )
 
           print("Upload complete.")
           EOF
