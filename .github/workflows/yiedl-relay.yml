@@ -2,8 +2,6 @@ name: Yiedl Relay
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "15 6 * * 2-6"
 
 jobs:
   build:
@@ -21,18 +19,10 @@ jobs:
       - name: Install Python dependencies
         run: pip install pandas pyarrow requests
 
-      - name: Wait until 12:05 UTC and download full dataset
+      - name: Download full dataset
         run: |
           python - << 'EOF'
-          from datetime import datetime, timezone
-          import time
           import requests
-
-          now = datetime.now(timezone.utc)
-          target = now.replace(hour=12, minute=5, second=0, microsecond=0)
-
-          if now < target:
-              time.sleep((target - now).total_seconds())
 
           url = "https://api.yiedl.ai/yiedl/v1/downloadDataset?type=latest"
           open("yiedl_full.parquet", "wb").write(requests.get(url).content)
